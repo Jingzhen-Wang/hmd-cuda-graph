@@ -9,14 +9,20 @@ sequence with **CUDA Graphs** to eliminate repeated launch overhead.
 
 ## Goal
 
-`compute_accel()` is called twice per MD timestep. For modest system sizes,
-each of the handful of kernels involved (build cell list, pair-force kernel,
-half-kicks, …) runs in only a few microseconds on the GPU — comparable to or
-smaller than the CPU-side launch overhead of `cudaLaunchKernel`. Across the
-hundreds of thousands of timesteps a typical MD run takes, that overhead adds
-up and the GPU sits idle waiting on the CPU to issue the next kernel.
+`compute_accel()` is called once per MD timestep. On the GPU, each call is a
+short sequence of CUDA operations per thread (copies in, the force kernel,
+copies out), and for modest system sizes each operation can take about as
+long as the CPU-side cost of issuing it. Across the hundreds of thousands of
+timesteps a typical MD run takes, that overhead adds up and the GPU sits idle
+waiting on the CPU to issue the next operation.
 
 ![Timeline: CPU issuing repeated cudaLaunchKernel calls (orange) while the GPU is mostly idle (gray) between short bursts of actual kernel work (green)](benchmarks/overhead_anatomy.png)
+
+The idea: record that per-step sequence once as a **CUDA Graph** and replay
+it with a single launch, instead of paying the issue cost for every
+operation, every step.
+
+![Timeline comparison: eager mode repeats CPU-launch-then-GPU-kernel for each of several kernels per step, while CUDA Graph issues one launch and the GPU runs all kernels back to back, saving the repeated launch overhead](benchmarks/eager_vs_graph.png)
 
 This project ports the force kernel to CUDA, confirms correctness against the
 CPU reference, then captures the fixed per-step kernel sequence into a
@@ -43,9 +49,7 @@ MPI (inter-node, domain decomposition)        -- unchanged from hmd.c
   `compute_accel()`'s inner loop (same linked-cell / minimum-image logic as
   `pdf.cu`'s GPU histogram kernel).
 
-![Timeline comparison: eager mode repeats CPU-launch-then-GPU-kernel for each of several kernels per step, while CUDA Graph issues one launch and the GPU runs all kernels back to back, saving the repeated launch overhead](benchmarks/eager_vs_graph.png)
-
-Phase 3 captures this whole per-step kernel sequence once (`cudaStreamBeginCapture`
+Phase 3 captures the per-step sequence shown above once (`cudaStreamBeginCapture`
 / `cudaStreamEndCapture` / `cudaGraphInstantiate`) and replays it every
 subsequent step (`cudaGraphLaunch`) instead of re-issuing each kernel launch.
 
