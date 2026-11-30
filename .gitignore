@@ -6,3 +6,4 @@ hmd_graph
 !benchmarks/*.out
 .DS_Store
 build_big/
+benchmarks/sweep/sweep_timing.png

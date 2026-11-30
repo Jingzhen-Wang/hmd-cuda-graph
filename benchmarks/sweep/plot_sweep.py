@@ -55,7 +55,7 @@ def parse(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sweep_out", nargs="?", default="benchmarks/sweep/sweep.out")
-    ap.add_argument("--out", default="benchmarks/sweep_timing.png")
+    ap.add_argument("--out", default="benchmarks/sweep/sweep_timing.png")
     args = ap.parse_args()
 
     data = parse(args.sweep_out)
@@ -64,7 +64,7 @@ def main():
 
     # Preserve the size order the sweep actually ran in (tiny->large),
     # falling back to sorting by nglob if some are missing.
-    order = [s for s in ("tiny", "small", "medium", "large", "xlarge") if s in data]
+    order = [s for s in ("tiny", "small", "medium", "large", "xlarge", "xxlarge", "huge", "mega") if s in data]
     nglobs = [data[s]["hmd_gpu"][0] for s in order]
 
     fig, ax = plt.subplots(figsize=(7.2, 5.0), dpi=200)

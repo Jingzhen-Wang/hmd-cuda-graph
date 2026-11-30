@@ -78,64 +78,56 @@ subsequent step (`cudaGraphLaunch`) instead of re-issuing each kernel launch.
       case (55,296 atoms, 100 steps), after the buffer-sizing fix
       removed the unfair per-step bandwidth tax the first implementation
       paid regardless of system size.
-- [x] **Benchmark** — launch-overhead-bound (small N) vs compute-bound
-      (large N) comparison, naive-GPU vs Graph-optimized, plotted (job
-      14851311). See Results below — the real sweep does **not** show a
-      clean small-N-favors-Graph crossover.
+- [x] **Benchmark** — naive-GPU vs Graph-optimized across 8 system sizes,
+      864 to 1,048,576 atoms (jobs 14851311, 15131218, 15131294). See
+      Results below — Graph's edge appears at *large* N, not small N.
 
-## Results so far
+## Results
 
-![Combined results: left panel is a bar chart showing CPU at 6,859 ms, naive GPU at 2,215 ms, and GPU+CUDA Graph at 2,078 ms; right panel is a line chart across 5 system sizes (864 to 131,072 atoms) showing naive GPU and CUDA Graph staying within about 3% of each other throughout, no large crossover](benchmarks/results_at_a_glance.png)
+![Combined results: left panel is a bar chart showing CPU at 6,859 ms, naive GPU at 2,215 ms, and GPU+CUDA Graph at 2,078 ms; right panel is a line chart across 8 system sizes (864 to 1,048,576 atoms) where naive GPU and CUDA Graph stay within about 3% up to 186k atoms, then Graph pulls ahead, reaching 11% faster at 1M atoms](benchmarks/results_at_a_glance.png)
 
 All timings are `CPU & COMT`: `MPI_Wtime()` around the **whole** MD loop
 (every `single_step()`: `atom_move`/`atom_copy` MPI exchange,
 `compute_accel()`, half-kicks), not `compute_accel()` alone.
 
-All three binaries agree exactly on total energy (every printed digit, all
-printed steps) on the same validation job (14851306, `nglob=55,296`,
-`nproc=2`, `nthrd=4`, `num_device=2`, 100 steps):
+**Left — correctness and speedup** (job 14851306, `nglob=55,296`, `nproc=2`,
+`nthrd=4`, `num_device=2`, 100 steps): all three binaries agree exactly on
+total energy, every printed digit. The GPU is ~3.1-3.3x faster than the CPU;
+CUDA Graph replay is a further ~6% over naive launches here.
 
-![Bar chart: MD loop wall time for CPU (6,859 ms), naive GPU / Phase 2 (2,215 ms), and GPU + CUDA Graph / Phase 3 (2,078 ms), same job and node](benchmarks/timing_comparison.png)
-
-The GPU is ~3.1-3.3x faster than the CPU either way; at this system size,
-CUDA Graph replay is now also a modest win over naive per-step launches
-(~6% faster), after fixing Phase 3's captured-buffer sizes to track actual
-need instead of the compile-time maxima.
-
-### Benchmark sweep: does Graph's advantage grow at small N?
-
-The hypothesis going in was that Graphs should pull further ahead at *small*
-N (launch-overhead-bound) and fall behind at *large* N (compute-bound). We
-swept 5 system sizes (864 -> 131,072 atoms, 300 steps each, same `nproc=2`
-/ `nthrd=4` / `num_device=2` config) on CARC (jobs 14851311, 15131218):
-
-![Line chart: naive GPU vs. CUDA Graph MD loop wall time across 5 system sizes (864 to 131,072 atoms), both lines close together throughout, no large gap in either direction](benchmarks/sweep_timing.png)
+**Right — benchmark sweep** (300 steps per size, same config). Energies match
+between naive and Graph at every size:
 
 | size | nglob | naive GPU | GPU+Graph | graph/naive |
 |---|---|---|---|---|
-| tiny | 864 | 2,886 ms | 2,882 ms | 1.00x (tie) |
-| small | 4,000 | 4,884 ms | 4,947 ms | 0.99x (Graph 1.3% slower) |
-| medium | 16,384 | 4,894 ms | 5,053 ms | 0.97x (Graph 3.1% slower) |
-| large | 55,296 | 6,528 ms | 6,354 ms | 1.03x (Graph 2.7% faster) |
-| xlarge | 131,072 | 6,519 ms | 6,522 ms | 1.00x (tie) |
+| tiny | 864 | 2,886 ms | 2,882 ms | 1.00x |
+| small | 4,000 | 4,884 ms | 4,947 ms | 0.99x |
+| medium | 16,384 | 4,894 ms | 5,053 ms | 0.97x |
+| large | 55,296 | 6,528 ms | 6,354 ms | 1.03x |
+| xlarge | 131,072 | 6,519 ms | 6,522 ms | 1.00x |
+| xxlarge | 186,624 | 6,765 ms | 6,743 ms | 1.00x |
+| huge | 442,368 | 15,790 ms | 15,131 ms | 1.04x |
+| mega | 1,048,576 | 29,520 ms | 26,544 ms | **1.11x** |
 
-A larger run (186k / 442k / 1.05M atoms, `benchmarks/sweep/run_sweep_big.sl`)
-is in progress on CARC.
+The three largest sizes use binaries built with raised `NMAX`/`NEMAX`/
+`NCLMAX` (`benchmarks/sweep/run_sweep_big.sl`); these are allocation caps
+only, and re-running xlarge with that build reproduced the standard build's
+times within 0.5%.
 
-**The data doesn't show the clean crossover we expected** — differences are
-small (within ~3%) and non-monotonic across sizes, not a widening Graph
-advantage toward small N. The likely reason: CUDA Graph capture/replay only
-eliminates the *kernel-launch* overhead inside `compute_accel()`. Every step
-still pays for work the graph does **not** capture — the host-side
-`atom_copy()`/`atom_move()` MPI boundary exchange, and the sequential
-per-thread merge loop after the parallel region — and at every size tested
-here, that uncaptured per-step cost is large enough to dominate whatever
-launch overhead Graphs remove. In other words: Graphs helped (Phase 2 vs.
-Phase 3 above), but the benefit is capped by how much of the timestep is
-actually inside the captured region, not by system size alone. A sweep to
-much smaller N (fewer atoms per GPU, so even less kernel work relative to
-the fixed MPI/merge cost) or capturing more of the timestep in the graph
-would be needed to see a stronger effect.
+**What the data says.** The hypothesis going in was that Graphs would win
+at *small* N, where launch overhead is the largest share of each step. That
+didn't happen: up to 186k atoms the two stay within ~3% with no consistent
+winner, because the timed loop is dominated by work the graph does not
+capture (the `atom_move`/`atom_copy` MPI exchange and the sequential host
+merge), so removing ~8 API calls per thread per step is lost in the noise.
+Instead Graph pulls ahead at large N: +4% at 442k atoms, +11% at 1M. A
+likely (not yet verified) reason is a side effect of Phase 3's design
+rather than launch overhead itself: Phase 2 issues blocking `cudaMemcpy`
+calls on each GPU's legacy default stream, so the two OpenMP threads that
+share a GPU serialize; Phase 3 gives each thread its own stream, letting one
+thread's copies overlap the other's kernel. That overlap is worth more as
+copies and kernels grow with N. Confirming it would take an Nsight Systems
+timeline, or a Phase 2 variant using per-thread streams without a graph.
 
 ## Build
 
