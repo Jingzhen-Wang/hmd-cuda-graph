@@ -16,6 +16,8 @@ smaller than the CPU-side launch overhead of `cudaLaunchKernel`. Across the
 hundreds of thousands of timesteps a typical MD run takes, that overhead adds
 up and the GPU sits idle waiting on the CPU to issue the next kernel.
 
+![Timeline: CPU issuing repeated cudaLaunchKernel calls (orange) while the GPU is mostly idle (gray) between short bursts of actual kernel work (green)](benchmarks/overhead_anatomy.png)
+
 This project ports the force kernel to CUDA, confirms correctness against the
 CPU reference, then captures the fixed per-step kernel sequence into a
 **CUDA Graph** and replays it instead of re-issuing individual launches —
@@ -40,6 +42,12 @@ MPI (inter-node, domain decomposition)        -- unchanged from hmd.c
 - **CUDA layer**: the pair-force double loop over a cell block, ported from
   `compute_accel()`'s inner loop (same linked-cell / minimum-image logic as
   `pdf.cu`'s GPU histogram kernel).
+
+![Timeline comparison: eager mode repeats CPU-launch-then-GPU-kernel for each of several kernels per step, while CUDA Graph issues one launch and the GPU runs all kernels back to back, saving the repeated launch overhead](benchmarks/eager_vs_graph.png)
+
+Phase 3 captures this whole per-step kernel sequence once (`cudaStreamBeginCapture`
+/ `cudaStreamEndCapture` / `cudaGraphInstantiate`) and replays it every
+subsequent step (`cudaGraphLaunch`) instead of re-issuing each kernel launch.
 
 ## Plan / milestones
 
@@ -76,6 +84,8 @@ MPI (inter-node, domain decomposition)        -- unchanged from hmd.c
       clean small-N-favors-Graph crossover.
 
 ## Results so far
+
+![Combined results: left panel is a bar chart showing CPU at 6.86s, naive GPU at 2.21s, and GPU+CUDA Graph at 2.08s; right panel is a line chart across 4 system sizes showing naive GPU and CUDA Graph staying within about 3% of each other throughout, no large crossover](benchmarks/results_at_a_glance.png)
 
 All three binaries agree exactly on total energy (every printed digit, all
 printed steps) on the same validation job (14851306, `nglob=55,296`,
