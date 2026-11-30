@@ -32,7 +32,7 @@ MPI (inter-node, domain decomposition)        -- unchanged from hmd.c
      └─ CUDA (per-thread cell-block force kernel, on its own cudaSetDevice)
 ```
 
-![Architecture: MPI rank containing 4 OpenMP threads round-robinning over 2 GPUs, each driving the shared gpu_compute_accel_kernel, captured as a CUDA Graph in Phase 3](benchmarks/architecture.png)
+![Architecture, eager vs. CUDA Graph: both share the same MPI rank x2, OpenMP x4 per rank, GPU x2 per node stack. In eager mode (Phase 2) each CPU thread makes 8 separate calls to its GPU every step (3 host-to-device copies, 2 memsets, the kernel, 2 device-to-host copies). In CUDA Graph mode (Phase 3) the same operations plus a copy of n are captured once into a graph, and each step is a single cudaGraphLaunch call](benchmarks/architecture.png)
 
 - **MPI layer**: unchanged from `hmd.c` — `atom_copy()` / `atom_move()` still
   run on the host, exchanging boundary atoms between ranks.
@@ -85,13 +85,17 @@ subsequent step (`cudaGraphLaunch`) instead of re-issuing each kernel launch.
 
 ## Results so far
 
-![Combined results: left panel is a bar chart showing CPU at 6.86s, naive GPU at 2.21s, and GPU+CUDA Graph at 2.08s; right panel is a line chart across 4 system sizes showing naive GPU and CUDA Graph staying within about 3% of each other throughout, no large crossover](benchmarks/results_at_a_glance.png)
+![Combined results: left panel is a bar chart showing CPU at 6,859 ms, naive GPU at 2,215 ms, and GPU+CUDA Graph at 2,078 ms; right panel is a line chart across 5 system sizes (864 to 131,072 atoms) showing naive GPU and CUDA Graph staying within about 3% of each other throughout, no large crossover](benchmarks/results_at_a_glance.png)
+
+All timings are `CPU & COMT`: `MPI_Wtime()` around the **whole** MD loop
+(every `single_step()`: `atom_move`/`atom_copy` MPI exchange,
+`compute_accel()`, half-kicks), not `compute_accel()` alone.
 
 All three binaries agree exactly on total energy (every printed digit, all
 printed steps) on the same validation job (14851306, `nglob=55,296`,
 `nproc=2`, `nthrd=4`, `num_device=2`, 100 steps):
 
-![Bar chart: compute_accel() force-kernel timing for CPU (6.86s), naive GPU / Phase 2 (2.21s), and GPU + CUDA Graph / Phase 3 (2.08s), same job and node](benchmarks/timing_comparison.png)
+![Bar chart: MD loop wall time for CPU (6,859 ms), naive GPU / Phase 2 (2,215 ms), and GPU + CUDA Graph / Phase 3 (2,078 ms), same job and node](benchmarks/timing_comparison.png)
 
 The GPU is ~3.1-3.3x faster than the CPU either way; at this system size,
 CUDA Graph replay is now also a modest win over naive per-step launches
@@ -102,17 +106,21 @@ need instead of the compile-time maxima.
 
 The hypothesis going in was that Graphs should pull further ahead at *small*
 N (launch-overhead-bound) and fall behind at *large* N (compute-bound). We
-swept 4 system sizes (864 -> 55,296 atoms, 300 steps each, same `nproc=2`
-/ `nthrd=4` / `num_device=2` config) on CARC (job 14851311):
+swept 5 system sizes (864 -> 131,072 atoms, 300 steps each, same `nproc=2`
+/ `nthrd=4` / `num_device=2` config) on CARC (jobs 14851311, 15131218):
 
-![Line chart: naive GPU vs. CUDA Graph compute_accel() time across 4 system sizes (864 to 55,296 atoms), both lines close together throughout, no large gap in either direction](benchmarks/sweep_timing.png)
+![Line chart: naive GPU vs. CUDA Graph MD loop wall time across 5 system sizes (864 to 131,072 atoms), both lines close together throughout, no large gap in either direction](benchmarks/sweep_timing.png)
 
 | size | nglob | naive GPU | GPU+Graph | graph/naive |
 |---|---|---|---|---|
-| tiny | 864 | 2.886s | 2.882s | 1.00x (tie) |
-| small | 4,000 | 4.884s | 4.947s | 0.99x (Graph 1.3% slower) |
-| medium | 16,384 | 4.894s | 5.053s | 0.97x (Graph 3.1% slower) |
-| large | 55,296 | 6.528s | 6.354s | 1.03x (Graph 2.7% faster) |
+| tiny | 864 | 2,886 ms | 2,882 ms | 1.00x (tie) |
+| small | 4,000 | 4,884 ms | 4,947 ms | 0.99x (Graph 1.3% slower) |
+| medium | 16,384 | 4,894 ms | 5,053 ms | 0.97x (Graph 3.1% slower) |
+| large | 55,296 | 6,528 ms | 6,354 ms | 1.03x (Graph 2.7% faster) |
+| xlarge | 131,072 | 6,519 ms | 6,522 ms | 1.00x (tie) |
+
+A larger run (186k / 442k / 1.05M atoms, `benchmarks/sweep/run_sweep_big.sl`)
+is in progress on CARC.
 
 **The data doesn't show the clean crossover we expected** — differences are
 small (within ~3%) and non-monotonic across sizes, not a widening Graph

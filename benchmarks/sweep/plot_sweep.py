@@ -82,7 +82,7 @@ def main():
 
     ax.set_xscale("log")
     ax.set_xlabel("System size, nglob (atoms, log scale)", fontsize=10.5, color="#0b0b0b")
-    ax.set_ylabel("compute_accel() time, CPU & COMT (ms)", fontsize=10.5, color="#0b0b0b")
+    ax.set_ylabel("MD loop wall time, CPU & COMT (ms)", fontsize=10.5, color="#0b0b0b")
     ax.set_title("Naive GPU vs. CUDA Graph across system size\n(300 steps, nproc=2, nthrd=4, num_device=2)",
                  fontsize=11, color="#0b0b0b", pad=12)
 
