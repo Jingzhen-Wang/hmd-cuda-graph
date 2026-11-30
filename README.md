@@ -16,7 +16,7 @@ long as the CPU-side cost of issuing it. Across the hundreds of thousands of
 timesteps a typical MD run takes, that overhead adds up and the GPU sits idle
 waiting on the CPU to issue the next operation.
 
-![Timeline: CPU issuing repeated cudaLaunchKernel calls (orange) while the GPU is mostly idle (gray) between short bursts of actual kernel work (green)](benchmarks/overhead_anatomy.png)
+![Two timelines on the same time axis. Left, today (eager): each CPU launch (orange) is followed by one short burst of GPU work (green), and the GPU is idle (gray) in between. Right, ideal: one CPU launch is followed by all GPU work back to back, finishing much earlier; the gap is marked time saved](benchmarks/overhead_anatomy.png)
 
 The idea: record that per-step sequence once as a **CUDA Graph** and replay
 it with a single launch, instead of paying the issue cost for every
@@ -52,6 +52,9 @@ MPI (inter-node, domain decomposition)        -- unchanged from hmd.c
 Phase 3 captures the per-step sequence shown above once (`cudaStreamBeginCapture`
 / `cudaStreamEndCapture` / `cudaGraphInstantiate`) and replays it every
 subsequent step (`cudaGraphLaunch`) instead of re-issuing each kernel launch.
+At the code level:
+
+![Animation, code view, 3 timesteps. Left, eager: a highlight steps through the 8 CUDA calls in compute_accel() line by line, and each line immediately runs its operation on the GPU; this repeats every step, reaching 24 GPU submissions. Right, CUDA Graph: on the first call, the highlight steps through cudaStreamBeginCapture and the 9 captured calls, each adding a dashed graph node that is recorded but not run; cudaStreamEndCapture and cudaGraphInstantiate then turn them into a cudaGraphExec; after that, each step highlights only cudaGraphLaunch and all 9 nodes run in order, reaching 3 GPU submissions and finishing first](benchmarks/eager_vs_graph_code.gif)
 
 ## Plan / milestones
 
