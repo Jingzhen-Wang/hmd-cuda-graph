@@ -48,7 +48,7 @@ def parse(path):
             m = TIME_RE.match(line)
             if m and size is not None and variant is not None:
                 data[size].setdefault(variant, [None, None])
-                data[size][variant][1] = float(m.group(1))
+                data[size][variant][1] = float(m.group(1)) * 1000.0  # s -> ms
     return data
 
 
@@ -64,7 +64,7 @@ def main():
 
     # Preserve the size order the sweep actually ran in (tiny->large),
     # falling back to sorting by nglob if some are missing.
-    order = [s for s in ("tiny", "small", "medium", "large") if s in data]
+    order = [s for s in ("tiny", "small", "medium", "large", "xlarge") if s in data]
     nglobs = [data[s]["hmd_gpu"][0] for s in order]
 
     fig, ax = plt.subplots(figsize=(7.2, 5.0), dpi=200)
@@ -77,12 +77,12 @@ def main():
         ax.plot(nglobs, ys, marker="o", markersize=7, linewidth=2.2,
                  color=VARIANT_COLOR[variant], label=VARIANT_LABEL[variant], zorder=3)
         for x, y in zip(nglobs, ys):
-            ax.annotate(f"{y:.2f}s", (x, y), textcoords="offset points",
+            ax.annotate(f"{y:,.0f}", (x, y), textcoords="offset points",
                         xytext=VARIANT_OFFSET[variant], ha="center", fontsize=8.5, color="#0b0b0b")
 
     ax.set_xscale("log")
     ax.set_xlabel("System size, nglob (atoms, log scale)", fontsize=10.5, color="#0b0b0b")
-    ax.set_ylabel("compute_accel() time, CPU & COMT (s)", fontsize=10.5, color="#0b0b0b")
+    ax.set_ylabel("compute_accel() time, CPU & COMT (ms)", fontsize=10.5, color="#0b0b0b")
     ax.set_title("Naive GPU vs. CUDA Graph across system size\n(300 steps, nproc=2, nthrd=4, num_device=2)",
                  fontsize=11, color="#0b0b0b", pad=12)
 
@@ -102,7 +102,7 @@ def main():
         g, gt = data[s]["hmd_gpu"]
         _, pt = data[s]["hmd_graph"]
         speedup = gt / pt if pt else float("nan")
-        print(f"  {s:7s} nglob={g:6d}  naive={gt:7.3f}s  graph={pt:7.3f}s  graph/naive speedup={speedup:.2f}x")
+        print(f"  {s:7s} nglob={g:6d}  naive={gt:8.1f}ms  graph={pt:8.1f}ms  graph/naive speedup={speedup:.3f}x")
 
 
 if __name__ == "__main__":

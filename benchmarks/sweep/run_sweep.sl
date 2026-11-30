@@ -19,7 +19,7 @@ module load openmpi
 
 cp pmd.in pmd.in.bak
 
-for size in tiny small medium large; do
+for size in ${SIZES:-tiny small medium large xlarge}; do
   echo "##### size=$size #####"
   cp benchmarks/sweep/$size/pmd.in pmd.in
   echo "--- hmd_gpu (Phase 2, naive) ---"
