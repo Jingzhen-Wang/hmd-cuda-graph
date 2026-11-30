@@ -22,7 +22,7 @@ The idea: record that per-step sequence once as a **CUDA Graph** and replay
 it with a single launch, instead of paying the issue cost for every
 operation, every step.
 
-![Timeline comparison: eager mode repeats CPU-launch-then-GPU-kernel for each of several kernels per step, while CUDA Graph issues one launch and the GPU runs all kernels back to back, saving the repeated launch overhead](benchmarks/eager_vs_graph.png)
+![Animation, two MD timesteps: in eager mode the CPU issues 8 calls per step (16 total), each followed by its GPU copy, memset or kernel; in CUDA Graph mode the CPU issues 1 call per step (2 total) and the GPU runs the whole sequence back to back. Host work (MPI exchange, half-kicks) is the same length in both, so Graph finishes earlier by the saved issue time only. Schematic, not to scale](benchmarks/eager_vs_graph.gif)
 
 This project ports the force kernel to CUDA, confirms correctness against the
 CPU reference, then captures the fixed per-step kernel sequence into a
