@@ -5,3 +5,4 @@ hmd_graph
 *.out
 !benchmarks/*.out
 .DS_Store
+build_big/
