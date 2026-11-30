@@ -52,41 +52,72 @@ MPI (inter-node, domain decomposition)        -- unchanged from hmd.c
       faster on compute time (0.68s vs 6.51s for `CPU & COMT`).
 - [x] **Phase 2** — wrap into the full MPI + OpenMP(1 thread/GPU) + CUDA
       structure, matching `pi3.cu`'s multi-GPU pattern. **Validated** on
-      CARC (job 14490082, `nproc=2`, `nthrd=4`, `num_device=2`): total
+      CARC (job 14851306, `nproc=2`, `nthrd=4`, `num_device=2`): total
       energy matches the CPU reference exactly to every printed digit
       across all 10 timesteps; ~3.1x faster compute time than CPU
-      (2.20s vs 6.82s for `CPU & COMT`). (First attempt, job 13770832,
+      (2.21s vs 6.86s for `CPU & COMT`). (First attempt, job 13770832,
       failed with `MPI_ERR_RANK` — root-caused to a test-script bug,
       `mpirun -n 1` against a binary compiled for `nproc=2`, not a code
       bug; fixed by launching `-n 2`.)
 - [x] **Phase 3** — capture the per-step kernel sequence as a CUDA Graph
       (`cudaGraphExec`), replayed instead of re-launched each step.
-      Implemented (`src/hmd_graph.cu`). **Validated** alongside Phase 2
-      (job 14490082): energy again matches to every printed digit.
-      Compute time was 2.66s — slightly *slower* than Phase 2's naive
-      launches (2.20s) on this test case (55,296 atoms, 10 steps): the
-      one-time graph-capture cost isn't amortized over so few replays,
-      and kernel compute time already dominates launch overhead at this
-      system size. Expected, and exactly the motivation for the
-      benchmark below — Graphs should win in the opposite regime (small
-      N, many steps).
-- [ ] **Benchmark** — launch-overhead-bound (small N) vs compute-bound
-      (large N) comparison, naive-GPU vs Graph-optimized, plotted.
+      Implemented (`src/hmd_graph.cu`), with captured device buffers
+      sized to actual need + 25% headroom rather than the compile-time
+      maxima, so per-step bandwidth isn't inflated at small system sizes.
+      **Validated** alongside Phase 2 (job 14851306): energy again
+      matches to every printed digit. Compute time was 2.08s — now
+      ~6% *faster* than Phase 2's naive launches (2.21s) on this test
+      case (55,296 atoms, 100 steps), after the buffer-sizing fix
+      removed the unfair per-step bandwidth tax the first implementation
+      paid regardless of system size.
+- [x] **Benchmark** — launch-overhead-bound (small N) vs compute-bound
+      (large N) comparison, naive-GPU vs Graph-optimized, plotted (job
+      14851311). See Results below — the real sweep does **not** show a
+      clean small-N-favors-Graph crossover.
 
 ## Results so far
 
-All three binaries agree exactly on total energy (every printed digit, all 10
-timesteps) on the same validation job (14490082, `nglob=55,296`, `nproc=2`,
-`nthrd=4`, `num_device=2`):
+All three binaries agree exactly on total energy (every printed digit, all
+printed steps) on the same validation job (14851306, `nglob=55,296`,
+`nproc=2`, `nthrd=4`, `num_device=2`, 100 steps):
 
-![Bar chart: compute_accel() force-kernel timing for CPU (6.82s), naive GPU / Phase 2 (2.20s), and GPU + CUDA Graph / Phase 3 (2.66s), same job and node](benchmarks/timing_comparison.png)
+![Bar chart: compute_accel() force-kernel timing for CPU (6.86s), naive GPU / Phase 2 (2.21s), and GPU + CUDA Graph / Phase 3 (2.08s), same job and node](benchmarks/timing_comparison.png)
 
-The GPU is ~3x faster than the CPU either way; CUDA Graph replay is not yet a
-further win *at this system size and step count* — the one-time capture cost
-isn't amortized over only 10 replays, and kernel compute time already
-dominates launch overhead here. That's exactly the open question the
-benchmark phase will answer: sweep toward small-N/many-step runs, where
-launch overhead (not compute) should dominate and Graphs should pull ahead.
+The GPU is ~3.1-3.3x faster than the CPU either way; at this system size,
+CUDA Graph replay is now also a modest win over naive per-step launches
+(~6% faster), after fixing Phase 3's captured-buffer sizes to track actual
+need instead of the compile-time maxima.
+
+### Benchmark sweep: does Graph's advantage grow at small N?
+
+The hypothesis going in was that Graphs should pull further ahead at *small*
+N (launch-overhead-bound) and fall behind at *large* N (compute-bound). We
+swept 4 system sizes (864 -> 55,296 atoms, 300 steps each, same `nproc=2`
+/ `nthrd=4` / `num_device=2` config) on CARC (job 14851311):
+
+![Line chart: naive GPU vs. CUDA Graph compute_accel() time across 4 system sizes (864 to 55,296 atoms), both lines close together throughout, no large gap in either direction](benchmarks/sweep_timing.png)
+
+| size | nglob | naive GPU | GPU+Graph | graph/naive |
+|---|---|---|---|---|
+| tiny | 864 | 2.886s | 2.882s | 1.00x (tie) |
+| small | 4,000 | 4.884s | 4.947s | 0.99x (Graph 1.3% slower) |
+| medium | 16,384 | 4.894s | 5.053s | 0.97x (Graph 3.1% slower) |
+| large | 55,296 | 6.528s | 6.354s | 1.03x (Graph 2.7% faster) |
+
+**The data doesn't show the clean crossover we expected** — differences are
+small (within ~3%) and non-monotonic across sizes, not a widening Graph
+advantage toward small N. The likely reason: CUDA Graph capture/replay only
+eliminates the *kernel-launch* overhead inside `compute_accel()`. Every step
+still pays for work the graph does **not** capture — the host-side
+`atom_copy()`/`atom_move()` MPI boundary exchange, and the sequential
+per-thread merge loop after the parallel region — and at every size tested
+here, that uncaptured per-step cost is large enough to dominate whatever
+launch overhead Graphs remove. In other words: Graphs helped (Phase 2 vs.
+Phase 3 above), but the benefit is capped by how much of the timestep is
+actually inside the captured region, not by system size alone. A sweep to
+much smaller N (fewer atoms per GPU, so even less kernel work relative to
+the fixed MPI/merge cost) or capturing more of the timestep in the graph
+would be needed to see a stronger effect.
 
 ## Build
 
@@ -110,5 +141,6 @@ pmd.in                 MD run parameters (from Assignment 5)
 
 ## Status
 
-Phases 0–3 implemented and validated (exact energy match, CPU vs. naive GPU
-vs. GPU+CUDA Graph). Only the benchmark sweep remains.
+All phases complete: Phases 0-3 implemented and validated (exact energy
+match, CPU vs. naive GPU vs. GPU+CUDA Graph), and the benchmark sweep run
+and analyzed (see Results above).

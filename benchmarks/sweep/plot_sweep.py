@@ -71,13 +71,14 @@ def main():
     fig.patch.set_facecolor("#fcfcfb")
     ax.set_facecolor("#fcfcfb")
 
+    VARIANT_OFFSET = {"hmd_gpu": (0, -16), "hmd_graph": (0, 9)}
     for variant in ("hmd_gpu", "hmd_graph"):
         ys = [data[s][variant][1] for s in order]
         ax.plot(nglobs, ys, marker="o", markersize=7, linewidth=2.2,
                  color=VARIANT_COLOR[variant], label=VARIANT_LABEL[variant], zorder=3)
         for x, y in zip(nglobs, ys):
             ax.annotate(f"{y:.2f}s", (x, y), textcoords="offset points",
-                        xytext=(0, 9), ha="center", fontsize=8.5, color="#0b0b0b")
+                        xytext=VARIANT_OFFSET[variant], ha="center", fontsize=8.5, color="#0b0b0b")
 
     ax.set_xscale("log")
     ax.set_xlabel("System size, nglob (atoms, log scale)", fontsize=10.5, color="#0b0b0b")
