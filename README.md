@@ -22,8 +22,6 @@ The idea: record that per-step sequence once as a **CUDA Graph** and replay
 it with a single launch, instead of paying the issue cost for every
 operation, every step.
 
-![Animation, two MD timesteps: in eager mode the CPU issues 8 calls per step (16 total), each followed by its GPU copy, memset or kernel; in CUDA Graph mode the CPU issues 1 call per step (2 total) and the GPU runs the whole sequence back to back. Host work (MPI exchange, half-kicks) is the same length in both, so Graph finishes earlier by the saved issue time only. Schematic, not to scale](benchmarks/eager_vs_graph.gif)
-
 This project ports the force kernel to CUDA, confirms correctness against the
 CPU reference, then captures the fixed per-step kernel sequence into a
 **CUDA Graph** and replays it instead of re-issuing individual launches —
@@ -55,6 +53,10 @@ subsequent step (`cudaGraphLaunch`) instead of re-issuing each kernel launch.
 At the code level:
 
 ![Animation, code view, 3 timesteps. Left, eager: a highlight steps through the 8 CUDA calls in compute_accel() line by line, and each line immediately runs its operation on the GPU; this repeats every step, reaching 24 GPU submissions. Right, CUDA Graph: on the first call, the highlight steps through cudaStreamBeginCapture and the 9 captured calls, each adding a dashed graph node that is recorded but not run; cudaStreamEndCapture and cudaGraphInstantiate then turn them into a cudaGraphExec; after that, each step highlights only cudaGraphLaunch and all 9 nodes run in order, reaching 3 GPU submissions and finishing first](benchmarks/eager_vs_graph_code.gif)
+
+The same two modes on a timeline, over two MD timesteps:
+
+![Animation, two MD timesteps: in eager mode the CPU issues 8 calls per step (16 total), each followed by its GPU copy, memset or kernel; in CUDA Graph mode the CPU issues 1 call per step (2 total) and the GPU runs the whole sequence back to back. Host work (MPI exchange, half-kicks) is the same length in both, so Graph finishes earlier by the saved issue time only. Schematic, not to scale](benchmarks/eager_vs_graph.gif)
 
 ## Plan / milestones
 
