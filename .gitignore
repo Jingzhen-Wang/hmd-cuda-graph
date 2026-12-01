@@ -1,6 +1,8 @@
 hmd_cpu
 hmd_gpu
 hmd_graph
+hmd_cuda_eager
+hmd_cuda_graph
 *.o
 *.out
 !benchmarks/*.out
